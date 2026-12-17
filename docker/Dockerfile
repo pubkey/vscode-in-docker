@@ -91,7 +91,7 @@ RUN curl https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > mic
 RUN echo "vs-code versions:" && apt-cache policy code
 
 ## Install vscode in the specifc version
-RUN apt-get update && apt-get install -y code=1.88.1-1712771838 \
+RUN apt-get update && apt-get install -y code=1.151.0-1797318014 \
   && apt-get install -f
 
 RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/share/code/ \
@@ -130,6 +130,7 @@ RUN /usr/bin/code --install-extension ms-python.python
 RUN /usr/bin/code --install-extension redhat.vscode-xml
 RUN /usr/bin/code --install-extension angular.ng-template
 RUN /usr/bin/code --install-extension yzhang.markdown-all-in-one
+RUN /usr/bin/code --install-extension anthropic.claude-code
 
 # RUN /usr/bin/code --install-extension denoland.vscode-deno
 # RUN /usr/bin/code --install-extension dart-code.dart-code
