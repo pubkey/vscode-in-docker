@@ -1,8 +1,6 @@
 # vscode in docker
 This is a docker-container with the [vscode](https://code.visualstudio.com/)-editor.
 
-The image uses Ubuntu 26.10 (supported until July 2027), Node.js 26, and Flutter 3.50 with its bundled Dart SDK. It installs the Claude Code VS Code extension; using it requires a compatible Claude account or provider.
-
 ## Why you should use this?
 
 * You can commit your vs-code settings and plugins and share them on different devices
