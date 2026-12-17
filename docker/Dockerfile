@@ -13,6 +13,11 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y curl apt-transport-https libgtk2.0-0 libxss1 libasound2 xauth x11-apps dbus git gpg libx11-xcb-dev wget gconf-service libasound2 libatk1.0-0 libc6 libcairo2 libcups2 libdbus-1-3 libexpat1 libfontconfig1 libgcc1 libgconf-2-4 libgdk-pixbuf2.0-0 libglib2.0-0 libgtk-3-0 libnspr4 libpango-1.0-0 libpangocairo-1.0-0 libstdc++6 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 libxtst6 ca-certificates fonts-liberation libappindicator1 libnss3 lsb-release xdg-utils
 
+# Provide system emoji glyphs for VS Code and other Linux applications.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fontconfig fonts-noto-core fonts-noto-color-emoji \
+ && fc-cache -f
+
 RUN mkdir /var/run/dbus
 
 # install firefox
@@ -27,7 +32,6 @@ RUN tar -C /usr/local --strip-components 1 -xzf /tmp/nodejs.tar.gz
 RUN ls -l /usr/local/bin/node
 RUN ls -l /usr/local/bin/npm
 RUN ln -s `which node` /usr/bin/nodejs
-RUN npm i -g npm
 RUN npm install -g n
 
 # npm autocomplete https://docs.npmjs.com/cli/v6/commands/npm-completion
