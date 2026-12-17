@@ -47,15 +47,19 @@ RUN python3 -m venv /opt/python-tools \
 ENV PATH="/opt/python-tools/bin:${PATH}"
 
 ## install deno cli
-RUN apt-get install unzip -y
+RUN apt-get install unzip xz-utils zip -y
 RUN npm install -g deno
 RUN deno --version
 
+ENV USER=dev
+ENV GROUP=developers
+RUN groupadd $GROUP && useradd -m -G $GROUP $USER
 
 # install flutter and its bundled Dart SDK
 # @link https://docs.flutter.dev/get-started/install/linux
-RUN wget https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz -O /tmp/flutter_linux.tar.xz \
- && tar -C /usr/local -xf /tmp/flutter_linux.tar.xz \
+RUN wget -q https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz -O /tmp/flutter_linux.tar.xz \
+ && mkdir /usr/local/flutter && chown $USER:$GROUP /usr/local/flutter \
+ && su $USER -s /bin/sh -c 'tar --no-same-owner -C /usr/local -xf /tmp/flutter_linux.tar.xz' \
  && rm /tmp/flutter_linux.tar.xz
 ENV PATH="/usr/local/flutter/bin:${PATH}"
 
@@ -94,11 +98,6 @@ RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/share/code/ \
   && sed -i 's/BIG-REQUESTS/_IG-REQUESTS/' /usr/share/code/libxcb.so.1.1.0
 
 # change user so vscode does not run as root
-ENV USER=dev
-ENV GROUP=developers
-RUN groupadd $GROUP
-RUN useradd -m -G $GROUP $USER
-RUN chown -R $USER:$GROUP /usr/local/flutter
 USER $USER
 
 RUN flutter --version && dart --version
