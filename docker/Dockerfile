@@ -1,4 +1,4 @@
-FROM ubuntu:22.04
+FROM ubuntu:26.10
 
 # https://github.com/cmiles74/docker-vscode
 # https://hub.docker.com/r/joengenduvel/docker-vscode/dockerfile
@@ -11,7 +11,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 ##
 
 RUN apt-get update \
- && apt-get install -y curl apt-transport-https libgtk2.0-0 libxss1 libasound2 xauth x11-apps dbus git gpg libx11-xcb-dev wget gconf-service libasound2 libatk1.0-0 libc6 libcairo2 libcups2 libdbus-1-3 libexpat1 libfontconfig1 libgcc1 libgconf-2-4 libgdk-pixbuf2.0-0 libglib2.0-0 libgtk-3-0 libnspr4 libpango-1.0-0 libpangocairo-1.0-0 libstdc++6 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 libxtst6 ca-certificates fonts-liberation libappindicator1 libnss3 lsb-release xdg-utils
+ && apt-get upgrade -y \
+ && apt-get install -y curl apt-transport-https libgtk2.0-0 libxss1 libasound2t64 xauth x11-apps dbus git gpg libx11-xcb-dev wget libatk1.0-0 libc6 libcairo2 libcups2 libdbus-1-3 libexpat1 libfontconfig1 libgcc1 libgdk-pixbuf-2.0-0 libglib2.0-0 libgtk-3-0 libnspr4 libpango-1.0-0 libpangocairo-1.0-0 libstdc++6 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxtst6 ca-certificates fonts-liberation libayatana-appindicator3-1 libnss3 lsb-release xdg-utils
 
 RUN mkdir /var/run/dbus
 
@@ -22,7 +23,7 @@ ENV BROWSER /usr/bin/firefox
 
 # install nodejs and npm
 # https://nodejs.org/en/download/releases/
-RUN wget https://nodejs.org/dist/v20.10.0/node-v20.10.0-linux-x64.tar.gz -O /tmp/nodejs.tar.gz
+RUN wget https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz -O /tmp/nodejs.tar.gz
 RUN tar -C /usr/local --strip-components 1 -xzf /tmp/nodejs.tar.gz
 RUN ls -l /usr/local/bin/node
 RUN ls -l /usr/local/bin/npm
@@ -40,30 +41,27 @@ RUN npm install -g typescript
 # install python (needed for some vscode plugins like python formater)
 RUN apt-get install python3 -y
 RUN python3 --version
-RUN apt-get update && apt-get install python3-pip -y
-RUN pip3 install pylint
-RUN pip3 install autopep8
+RUN apt-get update && apt-get install python3-venv -y
+RUN python3 -m venv /opt/python-tools \
+ && /opt/python-tools/bin/pip install pylint autopep8
+ENV PATH="/opt/python-tools/bin:${PATH}"
 
 ## install deno cli
-RUN apt-get install unzip -y
-RUN curl -fsSL https://deno.land/x/install/install.sh | DENO_INSTALL=/usr/local sh
-RUN export DENO_INSTALL="/root/.deno"
-RUN export PATH="$DENO_INSTALL/bin:$PATH"
+RUN apt-get install unzip xz-utils zip -y
+RUN npm install -g deno
 RUN deno --version
 
+ENV USER=dev
+ENV GROUP=developers
+RUN groupadd $GROUP && useradd -m -G $GROUP $USER
 
-## install dart, required for dart formatting
-RUN apt-get update && apt-get install software-properties-common -y
-RUN apt-get update
-RUN apt-add-repository ppa:dartsim/ppa
-RUN apt-get update
-RUN apt-get install libdart6-dev -y
-RUN apt-get install libdart6-all-dev -y
-
-# install flutter
+# install flutter and its bundled Dart SDK
 # @link https://docs.flutter.dev/get-started/install/linux
-RUN wget https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.3.4-stable.tar.xz -O /tmp/flutter_linux.tar.xz
-RUN cd /usr/local && tar xf /tmp/flutter_linux.tar.xz && export PATH="$PATH:`pwd`/flutter/bin"
+RUN wget -q https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz -O /tmp/flutter_linux.tar.xz \
+ && mkdir /usr/local/flutter && chown $USER:$GROUP /usr/local/flutter \
+ && su $USER -s /bin/sh -c 'tar --no-same-owner -C /usr/local -xf /tmp/flutter_linux.tar.xz' \
+ && rm /tmp/flutter_linux.tar.xz
+ENV PATH="/usr/local/flutter/bin:${PATH}"
 
 
 # install flat plat theme
@@ -90,8 +88,8 @@ RUN curl https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > mic
 # show available vscode versions
 RUN echo "vs-code versions:" && apt-cache policy code
 
-## Install vscode in the specifc version
-RUN apt-get update && apt-get install -y code=1.88.1-1712771838 \
+## Install vscode and the OpenSSL 3 library needed for extension signature verification
+RUN apt-get update && apt-get install -y libssl3t64 code=1.151.0-1797318014 \
   && apt-get install -f
 
 RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/share/code/ \
@@ -100,12 +98,9 @@ RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/share/code/ \
   && sed -i 's/BIG-REQUESTS/_IG-REQUESTS/' /usr/share/code/libxcb.so.1.1.0
 
 # change user so vscode does not run as root
-ENV USER=dev
-ENV GROUP=developers
-RUN groupadd $GROUP
-RUN useradd -m -G $GROUP $USER
 USER $USER
 
+RUN flutter --version && dart --version
 
 # vscode-extensions
 RUN /usr/bin/code --install-extension dbaeumer.vscode-eslint
@@ -130,6 +125,7 @@ RUN /usr/bin/code --install-extension ms-python.python
 RUN /usr/bin/code --install-extension redhat.vscode-xml
 RUN /usr/bin/code --install-extension angular.ng-template
 RUN /usr/bin/code --install-extension yzhang.markdown-all-in-one
+RUN /usr/bin/code --install-extension anthropic.claude-code
 
 # RUN /usr/bin/code --install-extension denoland.vscode-deno
 # RUN /usr/bin/code --install-extension dart-code.dart-code

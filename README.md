@@ -15,6 +15,8 @@ This is a docker-container with the [vscode](https://code.visualstudio.com/)-edi
 4. `sudo bash run.bash`
 5. (It will take about 15 minutes when it runs for the first time.)
 
+To remove the container and its image, run `sudo bash clear.bash`. Your workspace and user data are kept.
+
 ## ( optional to start the container without root )
 6. `sudo usermod -a -G docker alice` // replace alice with your username
 7. logout of your user session, then log back in
