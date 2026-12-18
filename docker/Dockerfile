@@ -1,161 +1,180 @@
-FROM ubuntu:26.10
+# Multi-stage build: the independent downloads (node, flutter, python tools,
+# vscode extensions) each run in their own stage. BuildKit builds them in
+# parallel, and each one keeps its own cache, so changing one of them does
+# not rebuild the others. Only the final results are copied into the
+# runtime image, so no tarballs or build tooling end up in it.
 
-# https://github.com/cmiles74/docker-vscode
-# https://hub.docker.com/r/joengenduvel/docker-vscode/dockerfile
+ARG UBUNTU_VERSION=26.10
+ARG NODE_VERSION=26.15.0
+ARG NODE_SHA256=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+ARG FLUTTER_VERSION=3.50.3
+ARG FLUTTER_SHA256=2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
+ARG FIREFOX_VERSION=162.0.1
+ARG FIREFOX_SHA256=0bba1f8c3c0187f1a1fff7de07ff4eb25a6524eb8ed2de8d638a2eed1e310d1a
+ARG VSCODE_VERSION=1.151.0-1797318014
 
-ENV DISPLAY=10.0.75.1:0.0
+# The container user. run.bash sets these to the owner of your workspace so
+# that vscode can write to the mounted folders.
+ARG USER_UID=1000
+ARG USER_GID=1000
+
+##
+## base: shared by all stages
+##
+FROM ubuntu:${UBUNTU_VERSION} AS base
+ARG DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# keep downloaded .deb files in the BuildKit cache mount instead of deleting them
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+ && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl gpg libatomic1 xz-utils
+
+##
+## node + global npm tools
+##
+FROM base AS node
+ARG NODE_VERSION
+ARG NODE_SHA256
+RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" -o /tmp/node.tar.xz \
+ && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -C /usr/local --strip-components 1 -xJf /tmp/node.tar.xz \
+ && rm /tmp/node.tar.xz
+RUN --mount=type=cache,target=/root/.npm \
+    npm install -g npm@12.2.3 \
+ && npm install -g n@12.0.0 eslint@10.17.0 typescript@7.0.2 deno@2.9.9 \
+ && deno --version
+
+##
+## flutter (with its bundled dart sdk)
+##
+FROM base AS flutter
+ARG FLUTTER_VERSION
+ARG FLUTTER_SHA256
+RUN curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" -o /tmp/flutter.tar.xz \
+ && echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c - \
+ && tar --no-same-owner -C /opt -xJf /tmp/flutter.tar.xz \
+ && rm /tmp/flutter.tar.xz
+
+##
+## firefox (the ubuntu package is only a snap stub that cannot run in docker)
+##
+FROM base AS firefox
+ARG FIREFOX_VERSION
+ARG FIREFOX_SHA256
+RUN curl -fsSL "https://ftp.mozilla.org/pub/firefox/releases/${FIREFOX_VERSION}/linux-x86_64/en-US/firefox-${FIREFOX_VERSION}.tar.xz" -o /tmp/firefox.tar.xz \
+ && echo "${FIREFOX_SHA256}  /tmp/firefox.tar.xz" | sha256sum -c - \
+ && tar -C /opt -xJf /tmp/firefox.tar.xz \
+ && rm /tmp/firefox.tar.xz
+
+##
+## python tools (needed for some vscode plugins like the python formatter)
+##
+FROM base AS python
+ARG DEBIAN_FRONTEND=noninteractive
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python3 -m venv /opt/python-tools \
+ && /opt/python-tools/bin/pip install pylint==4.2.0 autopep8==2.3.2
+
+##
+## vscode: shared by the extensions stage and the final image
+##
+FROM base AS vscode
+ARG DEBIAN_FRONTEND=noninteractive
+ARG VSCODE_VERSION
+ARG USER_UID
+ARG USER_GID
+RUN curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor -o /etc/apt/trusted.gpg.d/microsoft.gpg \
+ && echo "deb [arch=amd64] https://packages.microsoft.com/repos/vscode stable main" > /etc/apt/sources.list.d/vscode.list
+# libssl3t64 is needed for extension signature verification
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+ && apt-get install -y libssl3t64 "code=${VSCODE_VERSION}"
+# The ubuntu image ships a user "ubuntu" with uid 1000. Remove it so that
+# "dev" gets the uid of the host user, otherwise vscode cannot write to the
+# mounted /userdata and /workspace folders and does not start.
+RUN if id ubuntu >/dev/null 2>&1; then userdel -r ubuntu; fi \
+ && if getent group "${USER_GID}" >/dev/null; then groupmod -n developers "$(getent group "${USER_GID}" | cut -d: -f1)"; else groupadd -g "${USER_GID}" developers; fi \
+ && useradd -m -u "${USER_UID}" -g developers -s /bin/bash dev
+
+##
+## vscode extensions
+##
+FROM vscode AS extensions
+USER dev
+RUN /usr/bin/code \
+    --install-extension dbaeumer.vscode-eslint \
+    --install-extension naumovs.color-highlight \
+    --install-extension mde.select-highlight-minimap \
+    --install-extension eamodio.gitlens \
+    --install-extension vscode-icons-team.vscode-icons \
+    --install-extension ms-azuretools.vscode-docker \
+    --install-extension donjayamanne.githistory \
+    --install-extension naumovs.theme-oceanicnext \
+    --install-extension pflannery.vscode-versionlens \
+    --install-extension rokoroku.vscode-theme-darcula \
+    --install-extension xabikos.JavaScriptSnippets \
+    --install-extension zhuangtongfa.Material-theme \
+    --install-extension octref.vetur \
+    --install-extension oderwat.indent-rainbow \
+    --install-extension tomoki1207.pdf \
+    --install-extension mikebovenlander.formate \
+    --install-extension redhat.vscode-yaml \
+    --install-extension william-voyek.vscode-nginx \
+    --install-extension ms-python.python \
+    --install-extension redhat.vscode-xml \
+    --install-extension angular.ng-template \
+    --install-extension yzhang.markdown-all-in-one \
+    --install-extension anthropic.claude-code \
+ && /usr/bin/code --list-extensions
+# more extensions you may want:
+#   denoland.vscode-deno dart-code.dart-code dart-code.flutter
+
+##
+## final image
+##
+FROM vscode
 ARG DEBIAN_FRONTEND=noninteractive
 
-##
-## ubuntu stuff
-##
+# Desktop runtime libraries, fonts (incl. color emoji), keyring, git, python.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+ && apt-get install -y \
+    dbus dbus-x11 git gnome-keyring libsecret-1-0 xauth x11-apps xdg-utils \
+    libasound2t64 libdbus-glib-1-2 libgtk-3-0 libnss3 libxss1 libxtst6 \
+    fonts-liberation fonts-noto-core fonts-noto-color-emoji \
+    lsb-release python3 python3-venv unzip zip \
+ && mkdir -p /var/run/dbus
 
-RUN apt-get update \
- && apt-get upgrade -y \
- && apt-get install -y curl apt-transport-https libgtk2.0-0 libxss1 libasound2t64 xauth x11-apps dbus git gpg libx11-xcb-dev wget libatk1.0-0 libc6 libcairo2 libcups2 libdbus-1-3 libexpat1 libfontconfig1 libgcc1 libgdk-pixbuf-2.0-0 libglib2.0-0 libgtk-3-0 libnspr4 libpango-1.0-0 libpangocairo-1.0-0 libstdc++6 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxtst6 ca-certificates fonts-liberation libayatana-appindicator3-1 libnss3 lsb-release xdg-utils
+# Work around X11 shared memory problems inside docker
+RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/lib/x86_64-linux-gnu/libxcb.so.1.1.0 /usr/share/code/ \
+ && sed -i 's/BIG-REQUESTS/_IG-REQUESTS/' /usr/share/code/libxcb.so.1 /usr/share/code/libxcb.so.1.1.0
 
-RUN mkdir /var/run/dbus
+COPY --from=node /usr/local /usr/local
+COPY --from=python /opt/python-tools /opt/python-tools
+COPY --from=firefox /opt/firefox /opt/firefox
+COPY --from=flutter --chown=dev:developers /opt/flutter /usr/local/flutter
+COPY --from=extensions --chown=dev:developers /home/dev/.vscode /home/dev/.vscode
 
-# install firefox
-RUN apt-get install firefox -y
-RUN apt-get install --no-install-recommends firefox
-ENV BROWSER /usr/bin/firefox
+ENV PATH="/opt/python-tools/bin:/usr/local/flutter/bin:${PATH}" \
+    BROWSER=/opt/firefox/firefox \
+    DISPLAY=10.0.75.1:0.0 \
+    USER=dev
 
-# install nodejs and npm
-# https://nodejs.org/en/download/releases/
-RUN wget https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz -O /tmp/nodejs.tar.gz
-RUN tar -C /usr/local --strip-components 1 -xzf /tmp/nodejs.tar.gz
-RUN ls -l /usr/local/bin/node
-RUN ls -l /usr/local/bin/npm
-RUN ln -s `which node` /usr/bin/nodejs
-RUN npm i -g npm
-RUN npm install -g n
-
-# npm autocomplete https://docs.npmjs.com/cli/v6/commands/npm-completion
-RUN npm completion >> ~/.bashrc
-
-# npm modules
-RUN npm install -g eslint
-RUN npm install -g typescript
-
-# install python (needed for some vscode plugins like python formater)
-RUN apt-get install python3 -y
-RUN python3 --version
-RUN apt-get update && apt-get install python3-venv -y
-RUN python3 -m venv /opt/python-tools \
- && /opt/python-tools/bin/pip install pylint autopep8
-ENV PATH="/opt/python-tools/bin:${PATH}"
-
-## install deno cli
-RUN apt-get install unzip xz-utils zip -y
-RUN npm install -g deno
-RUN deno --version
-
-ENV USER=dev
-ENV GROUP=developers
-RUN groupadd $GROUP && useradd -m -G $GROUP $USER
-
-# install flutter and its bundled Dart SDK
-# @link https://docs.flutter.dev/get-started/install/linux
-RUN wget -q https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz -O /tmp/flutter_linux.tar.xz \
- && mkdir /usr/local/flutter && chown $USER:$GROUP /usr/local/flutter \
- && su $USER -s /bin/sh -c 'tar --no-same-owner -C /usr/local -xf /tmp/flutter_linux.tar.xz' \
- && rm /tmp/flutter_linux.tar.xz
-ENV PATH="/usr/local/flutter/bin:${PATH}"
-
-
-# install flat plat theme
-# TODO I had to comment this out because it broke scolling inside of the vscode editor
-#RUN wget 'https://github.com/nana-4/Flat-Plat/releases/download/3.20.20160404/Flat-Plat-3.20.20160404.tar.gz'
-#RUN tar -xf Flat-Plat*
-#RUN mv Flat-Plat /usr/share/themes
-#RUN rm Flat-Plat*gz
-#RUN mv /usr/share/themes/Default /usr/share/themes/Default.bak
-#RUN ln -s /usr/share/themes/Flat-Plat /usr/share/themes/Default
-
-##
-## /ubuntu stuff
-##
-
-##
-## vscode stuff
-##
-
-RUN curl https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > microsoft.gpg \
-  && mv microsoft.gpg /etc/apt/trusted.gpg.d/microsoft.gpg \
-  && sh -c 'echo "deb [arch=amd64] https://packages.microsoft.com/repos/vscode stable main" > /etc/apt/sources.list.d/vscode.list'
-
-# show available vscode versions
-RUN echo "vs-code versions:" && apt-cache policy code
-
-## Install vscode and the OpenSSL 3 library needed for extension signature verification
-RUN apt-get update && apt-get install -y libssl3t64 code=1.151.0-1797318014 \
-  && apt-get install -f
-
-RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/share/code/ \
-  && cp /usr/lib/x86_64-linux-gnu/libxcb.so.1.1.0 /usr/share/code/ \
-  && sed -i 's/BIG-REQUESTS/_IG-REQUESTS/' /usr/share/code/libxcb.so.1 \
-  && sed -i 's/BIG-REQUESTS/_IG-REQUESTS/' /usr/share/code/libxcb.so.1.1.0
-
-# change user so vscode does not run as root
-USER $USER
-
-RUN flutter --version && dart --version
-
-# vscode-extensions
-RUN /usr/bin/code --install-extension dbaeumer.vscode-eslint
-RUN /usr/bin/code --install-extension naumovs.color-highlight
-RUN /usr/bin/code --install-extension mde.select-highlight-minimap
-RUN /usr/bin/code --install-extension eamodio.gitlens
-RUN /usr/bin/code --install-extension vscode-icons-team.vscode-icons
-RUN /usr/bin/code --install-extension ms-azuretools.vscode-docker
-RUN /usr/bin/code --install-extension donjayamanne.githistory
-RUN /usr/bin/code --install-extension naumovs.theme-oceanicnext
-RUN /usr/bin/code --install-extension pflannery.vscode-versionlens
-RUN /usr/bin/code --install-extension rokoroku.vscode-theme-darcula
-RUN /usr/bin/code --install-extension xabikos.JavaScriptSnippets
-RUN /usr/bin/code --install-extension zhuangtongfa.Material-theme
-RUN /usr/bin/code --install-extension octref.vetur
-RUN /usr/bin/code --install-extension oderwat.indent-rainbow
-RUN /usr/bin/code --install-extension tomoki1207.pdf
-RUN /usr/bin/code --install-extension mikebovenlander.formate
-RUN /usr/bin/code --install-extension redhat.vscode-yaml
-RUN /usr/bin/code --install-extension william-voyek.vscode-nginx
-RUN /usr/bin/code --install-extension ms-python.python
-RUN /usr/bin/code --install-extension redhat.vscode-xml
-RUN /usr/bin/code --install-extension angular.ng-template
-RUN /usr/bin/code --install-extension yzhang.markdown-all-in-one
-RUN /usr/bin/code --install-extension anthropic.claude-code
-
-# RUN /usr/bin/code --install-extension denoland.vscode-deno
-# RUN /usr/bin/code --install-extension dart-code.dart-code
-# RUN /usr/bin/code --install-extension dart-code.flutter
-
-RUN /usr/bin/code --list-extensions
-
-USER root
-
-
-##
-## /vscode stuff
-##
-
-
-# BUGFIXES
-
-# https://github.com/angular-fullstack/generator-angular-fullstack/issues/1538
-RUN apt-get install xdg-utils --fix-missing -y
-
-# fixes broken delete of files
-# RUN apt-get update && apt-get install gvfs-bin -y
-
-
-# https://www.codegrepper.com/code-examples/shell/Writing+login+information+to+the+keychain+failed+with+error+%27The+name+org.freedesktop.secrets+was+not+provided+by
-RUN apt-get install gnome-keyring -y
-RUN apt-get install libsecret-1-dev -y
-
+RUN ln -s /usr/local/bin/node /usr/bin/nodejs \
+ && ln -s /opt/firefox/firefox /usr/local/bin/firefox \
+ && npm completion >> /etc/bash.bashrc \
+ && setpriv --reuid=dev --regid=developers --init-groups env HOME=/home/dev sh -c 'flutter --version && dart --version'
 
 WORKDIR /workspace
 
 COPY entrypoint.bash /usr/bin/entrypoint.bash
-ENTRYPOINT /bin/bash /usr/bin/entrypoint.bash
+ENTRYPOINT ["/bin/bash", "/usr/bin/entrypoint.bash"]

@@ -13,7 +13,12 @@ This is a docker-container with the [vscode](https://code.visualstudio.com/)-edi
 2. `cd vscode-in-docker`
 3. Edit the `config.bash` and include your workspace-folder
 4. `sudo bash run.bash`
-5. (It will take about 15 minutes when it runs for the first time.)
+5. (The first run takes a few minutes to build the image, later runs start almost instantly.)
+
+VS Code runs inside the container with the user and group id of the owner of your workspace folder, so it can write to your files and to `userdata/`.
+If you change the owner of your workspace, `run.bash` rebuilds the image with the new ids.
+
+If VS Code does not open, the reason is printed in the terminal that runs `run.bash`.
 
 To remove the container and its image, run `sudo bash clear.bash`. Your workspace and user data are kept.
 
