@@ -3,3 +3,9 @@ userdata/*
 userdata/User/globalStorage
 userdata/User/workspaceStorage
 userdata/User/History
+
+# Claude Code data (login, sessions, history). Never commit the credentials.
+claude/*
+!claude/settings.json
+!claude/CLAUDE.md
+claude/.credentials.json

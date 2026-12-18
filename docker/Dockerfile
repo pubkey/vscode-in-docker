@@ -11,6 +11,12 @@ ARG FLUTTER_VERSION=3.50.3
 ARG FLUTTER_SHA256=2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
 ARG FIREFOX_VERSION=162.0.1
 ARG FIREFOX_SHA256=0bba1f8c3c0187f1a1fff7de07ff4eb25a6524eb8ed2de8d638a2eed1e310d1a
+# Chromium build from Google's official build archive, at the branch point of
+# Chromium 159. Google publishes no checksums for it, the sha256 is of the
+# downloaded file. Pick a revision from
+# https://commondatastorage.googleapis.com/chromium-browser-snapshots/index.html?prefix=Linux_x64/
+ARG CHROMIUM_REVISION=1739897
+ARG CHROMIUM_SHA256=1e91cc79f03fdc3ee88ec41d83916363486f54196cf7d5dffedad4b6574537fa
 ARG VSCODE_VERSION=1.151.0-1797318014
 
 # The container user. run.bash sets these to the owner of your workspace so
@@ -68,6 +74,24 @@ RUN curl -fsSL "https://ftp.mozilla.org/pub/firefox/releases/${FIREFOX_VERSION}/
  && echo "${FIREFOX_SHA256}  /tmp/firefox.tar.xz" | sha256sum -c - \
  && tar -C /opt -xJf /tmp/firefox.tar.xz \
  && rm /tmp/firefox.tar.xz
+
+##
+## chromium (the ubuntu package is only a snap stub that cannot run in docker)
+##
+FROM base AS chromium
+ARG DEBIAN_FRONTEND=noninteractive
+ARG CHROMIUM_REVISION
+ARG CHROMIUM_SHA256
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+ && apt-get install -y --no-install-recommends unzip
+RUN curl -fsSL "https://commondatastorage.googleapis.com/chromium-browser-snapshots/Linux_x64/${CHROMIUM_REVISION}/chrome-linux.zip" -o /tmp/chromium.zip \
+ && echo "${CHROMIUM_SHA256}  /tmp/chromium.zip" | sha256sum -c - \
+ && unzip -q /tmp/chromium.zip -d /tmp \
+ && mv /tmp/chrome-linux /opt/chromium \
+ && rm /tmp/chromium.zip \
+ && mv /opt/chromium/chrome_sandbox /opt/chromium/chrome-sandbox
 
 ##
 ## python tools (needed for some vscode plugins like the python formatter)
@@ -161,16 +185,21 @@ RUN cp /usr/lib/x86_64-linux-gnu/libxcb.so.1 /usr/lib/x86_64-linux-gnu/libxcb.so
 COPY --from=node /usr/local /usr/local
 COPY --from=python /opt/python-tools /opt/python-tools
 COPY --from=firefox /opt/firefox /opt/firefox
+COPY --from=chromium /opt/chromium /opt/chromium
 COPY --from=flutter --chown=dev:developers /opt/flutter /usr/local/flutter
 COPY --from=extensions --chown=dev:developers /home/dev/.vscode /home/dev/.vscode
 
 ENV PATH="/opt/python-tools/bin:/usr/local/flutter/bin:${PATH}" \
     BROWSER=/opt/firefox/firefox \
+    CLAUDE_CONFIG_DIR=/home/dev/.claude \
     DISPLAY=10.0.75.1:0.0 \
     USER=dev
 
 RUN ln -s /usr/local/bin/node /usr/bin/nodejs \
  && ln -s /opt/firefox/firefox /usr/local/bin/firefox \
+ && chown root:root /opt/chromium/chrome-sandbox && chmod 4755 /opt/chromium/chrome-sandbox \
+ && ln -s /opt/chromium/chrome /usr/local/bin/chromium \
+ && ln -s /opt/chromium/chrome /usr/local/bin/chromium-browser \
  && npm completion >> /etc/bash.bashrc \
  && setpriv --reuid=dev --regid=developers --init-groups env HOME=/home/dev sh -c 'flutter --version && dart --version'
 

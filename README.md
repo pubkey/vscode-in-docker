@@ -22,6 +22,17 @@ If VS Code does not open, the reason is printed in the terminal that runs `run.b
 
 To remove the container and its image, run `sudo bash clear.bash`. Your workspace and user data are kept.
 
+## Claude Code
+
+The [Claude Code](https://code.claude.com/) extension is installed in VS Code.
+Its whole data folder `/home/dev/.claude/` in the container is mapped to the `claude/` folder of this repository, so your login, settings and session history are kept when the container is restarted or rebuilt.
+
+`claude/` is in `.gitignore`, except `claude/settings.json` and `claude/CLAUDE.md`, which you can commit to share them across devices. Your login (`claude/.credentials.json`) is never committed.
+
+## Browsers
+
+Firefox (the default browser, `$BROWSER`) and Chromium (`chromium`) are installed in the container, for example to open sign-in pages or to test your web apps.
+
 ## ( optional to start the container without root )
 6. `sudo usermod -a -G docker alice` // replace alice with your username
 7. logout of your user session, then log back in
