@@ -15,7 +15,7 @@ else
 fi
 
 # Fail early with a clear message instead of vscode silently exiting.
-for dir in /userdata /workspace; do
+for dir in /userdata /workspace "${CLAUDE_CONFIG_DIR}"; do
     if ! setpriv --reuid="${USER}" --regid=developers --init-groups test -w "${dir}"; then
         echo "# ERROR: user ${USER} (uid $(id -u "${USER}")) cannot write to ${dir}." >&2
         echo "# Owner of ${dir}: uid $(stat -c %u "${dir}"). Rebuild the image with run.bash so the uids match." >&2

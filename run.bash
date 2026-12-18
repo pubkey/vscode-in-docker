@@ -22,6 +22,8 @@ echo "# Workspace-folder: ${WORKSPACE}"
 
 MODULENAME="vscode"
 USERDATA="${SCRIPTPATH}/userdata"
+# Claude Code login and settings (~/.claude in the container), kept across runs.
+CLAUDEDATA="${SCRIPTPATH}/claude"
 
 # vscode inside the container runs with the uid/gid of the workspace owner,
 # so it can write to the workspace and the userdata folder.
@@ -33,14 +35,17 @@ if [[ "${USER_UID}" == "0" ]]; then
 fi
 echo "# Running vscode with uid ${USER_UID} and gid ${USER_GID}"
 
-mkdir -p "${USERDATA}"
+mkdir -p "${USERDATA}" "${CLAUDEDATA}"
+chmod 700 "${CLAUDEDATA}"
 # clear logs
 echo "# clear logs"
 rm -rf "${USERDATA}/logs"
 # make sure the container user can write its settings (e.g. after a run as root)
-if [[ "$(stat -c %u "${USERDATA}")" != "${USER_UID}" && "$(id -u)" == "0" ]]; then
-    chown -R "${USER_UID}:${USER_GID}" "${USERDATA}"
-fi
+for dir in "${USERDATA}" "${CLAUDEDATA}"; do
+    if [[ "$(stat -c %u "${dir}")" != "${USER_UID}" && "$(id -u)" == "0" ]]; then
+        chown -R "${USER_UID}:${USER_GID}" "${dir}"
+    fi
+done
 
 # install docker if not done before
 echo "# try install docker if not exists"
@@ -97,4 +102,5 @@ docker run --name "${MODULENAME}" \
     -v /dev/shm:/dev/shm \
     -e "DISPLAY=${DISPLAY}" \
     -v "${USERDATA}:/userdata:Z" \
+    -v "${CLAUDEDATA}:/home/dev/.claude:Z" \
     "${MODULENAME}"
